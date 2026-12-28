@@ -1,0 +1,6 @@
+{
+  "name": "حکم‌خونه",
+  "description": "بازی کارت اصیل ایرانی حکم با طراحی مجلل، هوش مصنوعی حرفه‌ای، محیط‌های سنتی، صدای سازهای ایرانی و کلکسیون ورق",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
