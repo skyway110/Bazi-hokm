@@ -1,0 +1,163 @@
+name: Build HokmHoneh APK
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    name: Build APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+
+      - name: Install Android SDK 37 platform and build-tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +o pipefail
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          set -o pipefail
+
+          sdkmanager "platform-tools"
+          SDK_LIST="$(sdkmanager --list 2>/dev/null || true)"
+
+          if grep -q "platforms;android-37.0" <<< "$SDK_LIST"; then
+            sdkmanager "platforms;android-37.0"
+          elif grep -q "platforms;android-37" <<< "$SDK_LIST"; then
+            sdkmanager "platforms;android-37"
+          else
+            echo "::warning::android-37 platform not found in sdkmanager list; Gradle will attempt to install it automatically."
+          fi
+
+          if grep -q "build-tools;37.0.0" <<< "$SDK_LIST"; then
+            sdkmanager "build-tools;37.0.0"
+          elif grep -q "build-tools;36.0.0" <<< "$SDK_LIST"; then
+            sdkmanager "build-tools;36.0.0"
+          fi
+
+      - name: Prepare debug.keystore
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -s debug.keystore.base64 ]; then
+            if ! (tr -d '\r\n ' < debug.keystore.base64 | base64 --decode > debug.keystore); then
+              echo "::warning::Failed to decode debug.keystore.base64; regenerating debug.keystore."
+              rm -f debug.keystore
+            fi
+          fi
+          if [ ! -s debug.keystore ] || ! keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey > /dev/null 2>&1; then
+            rm -f debug.keystore
+            keytool -genkeypair -noprompt \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            echo "Generated fresh debug.keystore"
+          else
+            echo "Using valid debug.keystore"
+          fi
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Check optional release signing secrets
+        id: check_release
+        shell: bash
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ] && [ -n "$KEY_PASS" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Debug APK
+        shell: bash
+        env:
+          GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dkotlin.compiler.execution.strategy=in-process"
+        run: |
+          set -euo pipefail
+          if [ -f gradlew ]; then
+            chmod +x gradlew
+          fi
+          gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Locate Debug APK
+        id: find_debug_apk
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_PATH="$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n 1 || true)"
+          if [ -z "$APK_PATH" ] || [ ! -s "$APK_PATH" ]; then
+            echo "::error::No debug APK produced in app/build/outputs/apk/debug"
+            exit 1
+          fi
+          echo "Found Debug APK: $APK_PATH"
+          ls -lh "$APK_PATH"
+          echo "apk_path=$APK_PATH" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HokmHoneh-debug-apk
+          path: ${{ steps.find_debug_apk.outputs.apk_path }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Build Release APK (when release secrets exist)
+        if: steps.check_release.outputs.enabled == 'true'
+        shell: bash
+        env:
+          GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dkotlin.compiler.execution.strategy=in-process"
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE_FILE="${GITHUB_WORKSPACE}/my-upload-key.jks"
+          trap 'rm -f "$KEYSTORE_FILE"' EXIT
+          printf '%s' "$KS_B64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_FILE"
+          KEYSTORE_PATH="$KEYSTORE_FILE" \
+            STORE_PASSWORD="$STORE_PASSWORD" \
+            KEY_PASSWORD="$KEY_PASSWORD" \
+            gradle :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Upload Release APK artifact
+        if: steps.check_release.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: HokmHoneh-release-apk
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 30
