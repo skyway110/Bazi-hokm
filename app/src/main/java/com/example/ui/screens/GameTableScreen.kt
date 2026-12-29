@@ -272,7 +272,7 @@ fun GameTableScreen(
                         Box(
                             modifier = Modifier
                                 .align(Alignment.Center)
-                                .size(width = (arenaW * 0.56f).coerceIn(190.dp, 260.dp), height = (arenaH * 0.52f).coerceIn(160.dp, 240.dp))
+                                .size(width = (arenaW * 0.64f).coerceIn(215.dp, 286.dp), height = (arenaH * 0.58f).coerceIn(185.dp, 270.dp))
                         ) {
                             val activePlays = if (state.showReplayOverlay && state.replayingTrick != null) {
                                 state.replayingTrick.plays
@@ -282,13 +282,13 @@ fun GameTableScreen(
                                 val isWinnerHighlight = state.winningTrickCard == played ||
                                     (state.showReplayOverlay && state.replayingTrick?.winner == played.seat)
                                 val offsetX = when (played.seat) {
-                                    PlayerSeat.WEST -> (-52).dp
-                                    PlayerSeat.EAST -> 52.dp
+                                    PlayerSeat.WEST -> (-60).dp
+                                    PlayerSeat.EAST -> 60.dp
                                     else -> 0.dp
                                 }
                                 val offsetY = when (played.seat) {
-                                    PlayerSeat.NORTH -> (-46).dp
-                                    PlayerSeat.SOUTH -> 46.dp
+                                    PlayerSeat.NORTH -> (-54).dp
+                                    PlayerSeat.SOUTH -> 54.dp
                                     else -> 0.dp
                                 }
                                 val rot = when (played.seat) {
@@ -312,8 +312,8 @@ fun GameTableScreen(
                                 ) {
                                     PlayingCardFront(
                                         card = played.card,
-                                        width = 58.dp,
-                                        height = 84.dp,
+                                        width = 68.dp,
+                                        height = 100.dp,
                                         isTrump = played.card.suit == state.trumpSuit,
                                         isSelected = isWinnerHighlight,
                                         colorBlindMode = settings.colorBlindMode
@@ -695,21 +695,21 @@ private fun PlayerHandFan(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(114.dp)
-                .padding(horizontal = 8.dp),
+                .height(126.dp)
+                .padding(horizontal = 6.dp),
             contentAlignment = Alignment.BottomCenter
         ) {
-            val cardW = 62.dp
-            val cardH = 92.dp
+            val cardW = 70.dp
+            val cardH = 104.dp
             val count = hand.size
             val availW = (maxWidth - cardW).coerceAtLeast(10.dp)
-            val step = if (count <= 1) 0.dp else (availW / (count - 1)).coerceAtMost(42.dp)
+            val step = if (count <= 1) 0.dp else (availW / (count - 1)).coerceAtMost(46.dp)
             val totalSpan = step * (count - 1) + cardW
 
             Box(
                 modifier = Modifier
                     .width(totalSpan)
-                    .height(114.dp)
+                    .height(126.dp)
             ) {
                 hand.forEachIndexed { idx, card ->
                     val isLegal = !isPlayablePhase || card in legalCards
