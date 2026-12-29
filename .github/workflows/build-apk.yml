@@ -1,4 +1,4 @@
-name: Build HokmHoneh APK
+name: Build HokmHoneh Release APK & AAB
 
 on:
   push:
@@ -12,8 +12,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-apk:
-    name: Build APK
+  build-release:
+    name: Build Signed Release APK & AAB
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -48,7 +48,7 @@ jobs:
           elif grep -q "platforms;android-37" <<< "$SDK_LIST"; then
             sdkmanager "platforms;android-37"
           else
-            echo "::warning::android-37 platform not found in sdkmanager list; Gradle will attempt to install it automatically."
+            echo "::warning::android-37 platform not found in sdkmanager list; Gradle will attempt auto-install."
           fi
 
           if grep -q "build-tools;37.0.0" <<< "$SDK_LIST"; then
@@ -57,107 +57,126 @@ jobs:
             sdkmanager "build-tools;36.0.0"
           fi
 
-      - name: Prepare debug.keystore
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ -s debug.keystore.base64 ]; then
-            if ! (tr -d '\r\n ' < debug.keystore.base64 | base64 --decode > debug.keystore); then
-              echo "::warning::Failed to decode debug.keystore.base64; regenerating debug.keystore."
-              rm -f debug.keystore
-            fi
-          fi
-          if [ ! -s debug.keystore ] || ! keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey > /dev/null 2>&1; then
-            rm -f debug.keystore
-            keytool -genkeypair -noprompt \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-            echo "Generated fresh debug.keystore"
-          else
-            echo "Using valid debug.keystore"
-          fi
-
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
 
-      - name: Check optional release signing secrets
-        id: check_release
+      - name: Prepare Release Signing Keystore (alias "upload")
+        id: release_key
         shell: bash
         env:
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KS_PASS: ${{ secrets.STORE_PASSWORD }}
           KEY_PASS: ${{ secrets.KEY_PASSWORD }}
         run: |
+          set -euo pipefail
+          KEYSTORE_FILE="${RUNNER_TEMP}/my-upload-key.jks"
+          rm -f "$KEYSTORE_FILE"
+
           if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ] && [ -n "$KEY_PASS" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            printf '%s' "$KS_B64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_FILE"
+            keytool -list -keystore "$KEYSTORE_FILE" -storepass "$KS_PASS" -alias upload > /dev/null
+            echo "key_mode=permanent" >> "$GITHUB_OUTPUT"
+            echo "keystore_path=$KEYSTORE_FILE" >> "$GITHUB_OUTPUT"
+            echo "::notice::Using permanent release keystore from GitHub Secrets."
           else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            GEN_PASS="$(openssl rand -base64 24 | tr -d '/+=' | head -c 24)"
+            echo "::add-mask::$GEN_PASS"
+            keytool -genkeypair -noprompt \
+              -keystore "$KEYSTORE_FILE" \
+              -storetype JKS \
+              -alias upload \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$GEN_PASS" \
+              -keypass "$GEN_PASS" \
+              -dname "CN=Ali Mehrara, OU=Mobile, O=HokmHoneh, L=Tehran, S=Tehran, C=IR"
+            echo "key_mode=ephemeral" >> "$GITHUB_OUTPUT"
+            echo "keystore_path=$KEYSTORE_FILE" >> "$GITHUB_OUTPUT"
+            echo "STORE_PASSWORD=$GEN_PASS" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$GEN_PASS" >> "$GITHUB_ENV"
+            echo "::warning::Permanent signing secrets not set. Generated a fresh non-debug release keystore (CN=Ali Mehrara, O=HokmHoneh) for this build. For future store updates, add ANDROID_KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD in GitHub Secrets."
           fi
 
-      - name: Build Debug APK
+      - name: Build Signed Release APK & AAB
         shell: bash
         env:
           GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dkotlin.compiler.execution.strategy=in-process"
+          KEYSTORE_PATH: ${{ steps.release_key.outputs.keystore_path }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
           if [ -f gradlew ]; then
             chmod +x gradlew
           fi
-          gradle :app:assembleDebug --no-daemon --stacktrace
+          if [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
+            export STORE_PASSWORD="$SECRET_STORE_PASSWORD"
+            export KEY_PASSWORD="$SECRET_KEY_PASSWORD"
+          fi
+          gradle :app:assembleRelease :app:bundleRelease --no-daemon --no-configuration-cache --stacktrace
 
-      - name: Locate Debug APK
-        id: find_debug_apk
+      - name: Verify Release APK signature is NOT Debug
         shell: bash
         run: |
           set -euo pipefail
-          APK_PATH="$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n 1 || true)"
+          APK_PATH="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1 || true)"
           if [ -z "$APK_PATH" ] || [ ! -s "$APK_PATH" ]; then
-            echo "::error::No debug APK produced in app/build/outputs/apk/debug"
+            echo "::error::No release APK found in app/build/outputs/apk/release"
             exit 1
           fi
-          echo "Found Debug APK: $APK_PATH"
+          echo "Release APK: $APK_PATH"
           ls -lh "$APK_PATH"
-          echo "apk_path=$APK_PATH" >> "$GITHUB_OUTPUT"
+          APKSIGNER="$(find "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$APKSIGNER" ]; then
+            CERT_INFO="$("$APKSIGNER" verify --print-certs "$APK_PATH")"
+          else
+            CERT_INFO="$(keytool -printcert -jarfile "$APK_PATH" || true)"
+          fi
+          echo "$CERT_INFO"
+          if grep -qi "Android Debug" <<< "$CERT_INFO"; then
+            echo "::error::Release APK is unexpectedly signed with an Android Debug certificate!"
+            exit 1
+          fi
+          echo "Signature verification passed (non-debug Release certificate)."
 
-      - name: Upload Debug APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: HokmHoneh-debug-apk
-          path: ${{ steps.find_debug_apk.outputs.apk_path }}
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Build Release APK (when release secrets exist)
-        if: steps.check_release.outputs.enabled == 'true'
-        shell: bash
-        env:
-          GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dkotlin.compiler.execution.strategy=in-process"
-          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          KEYSTORE_FILE="${GITHUB_WORKSPACE}/my-upload-key.jks"
-          trap 'rm -f "$KEYSTORE_FILE"' EXIT
-          printf '%s' "$KS_B64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_FILE"
-          KEYSTORE_PATH="$KEYSTORE_FILE" \
-            STORE_PASSWORD="$STORE_PASSWORD" \
-            KEY_PASSWORD="$KEY_PASSWORD" \
-            gradle :app:assembleRelease --no-daemon --stacktrace
-
-      - name: Upload Release APK artifact
-        if: steps.check_release.outputs.enabled == 'true'
+      - name: Upload Release APK (Store-ready)
         uses: actions/upload-artifact@v4
         with:
           name: HokmHoneh-release-apk
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Upload Release AAB (Google Play-ready)
+        uses: actions/upload-artifact@v4
+        with:
+          name: HokmHoneh-release-aab
+          path: app/build/outputs/bundle/release/*.aab
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Write Build Summary
+        if: always()
+        shell: bash
+        env:
+          KEY_MODE: ${{ steps.release_key.outputs.key_mode }}
+        run: |
+          {
+            echo "## خروجی نسخه انتشار (Release) حکم‌خونه"
+            echo ""
+            if [ "$KEY_MODE" = "permanent" ]; then
+              echo "- امضاشده با **کلید اختصاصی دائمی** از GitHub Secrets (مناسب انتشار و آپدیت‌های بعدی در استورها)."
+            else
+              echo "- امضاشده با **کلید انتشار موقت غیر-دیباگ** (CN=Ali Mehrara, O=HokmHoneh). برای انتشار آپدیت‌های بعدی در مارکت‌ها بدون تغییر امضا، حتماً سکرت‌های ANDROID_KEYSTORE_BASE64، STORE_PASSWORD و KEY_PASSWORD را در تنظیمات مخزن گیت‌هاب ثبت کنید."
+            fi
+            echo "- فایل HokmHoneh-release-apk آماده بارگذاری در مارکت‌های APK (کافه‌بازار، مایکت و ...)"
+            echo "- فایل HokmHoneh-release-aab آماده بارگذاری در Google Play Console"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Cleanup temporary keystore
+        if: always()
+        shell: bash
+        run: rm -f "${RUNNER_TEMP}/my-upload-key.jks"
