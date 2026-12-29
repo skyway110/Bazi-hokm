@@ -19,6 +19,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -33,6 +36,7 @@ import com.example.ui.screens.GameTableScreen
 import com.example.ui.screens.MainMenuScreen
 import com.example.ui.screens.MatchSetupDialog
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SplashIntroScreen
 import com.example.ui.screens.StatsScreen
 import com.example.ui.screens.TournamentScreen
 import com.example.ui.theme.GoldBright
@@ -59,8 +63,12 @@ class MainActivity : ComponentActivity() {
                 val showSetup by viewModel.showMatchSetup.collectAsStateWithLifecycle()
                 val setupMode by viewModel.setupMode.collectAsStateWithLifecycle()
                 val toast by viewModel.toastMessage.collectAsStateWithLifecycle()
+                var showSplash by rememberSaveable { mutableStateOf(true) }
 
                 Box(modifier = Modifier.fillMaxSize()) {
+                    if (showSplash) {
+                        SplashIntroScreen(onFinished = { showSplash = false })
+                    } else {
                     Crossfade(targetState = screen, label = "screenCrossfade") { current ->
                         when (current) {
                             AppScreen.MAIN_MENU -> MainMenuScreen(
@@ -179,6 +187,7 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
                             )
                         }
+                    }
                     }
                 }
             }

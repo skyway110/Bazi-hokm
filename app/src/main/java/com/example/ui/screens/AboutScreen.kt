@@ -75,6 +75,13 @@ fun AboutScreen(
                         RuleLine("۵. تیمی که زودتر ۷ دست بگیرد برنده دور می‌شود؛ برد ۷ بر ۰ «کُت» (+۲ امتیاز) و اگر حاکم کُت شود «حاکم‌کُت» (+۳ امتیاز) محسوب می‌شود.")
                     }
                 }
+
+                GlassPanel(borderColor = GoldBright.copy(alpha = 0.45f)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("طراحی و ساخت", style = MaterialTheme.typography.titleMedium, color = GoldBright)
+                        Text("علی مهرآرا • نسخه ۱.۰", style = MaterialTheme.typography.bodyLarge, color = IvoryPaper)
+                    }
+                }
                 Spacer(Modifier.height(12.dp))
             }
         }
